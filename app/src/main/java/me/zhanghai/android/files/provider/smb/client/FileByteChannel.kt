@@ -27,9 +27,14 @@ import java.util.concurrent.Future
 
 class FileByteChannel(
     private val file: File,
-    isAppend: Boolean
+    isAppend: Boolean,
+    bufferSize: Int = AbstractFileByteChannel.DEFAULT_BUFFER_SIZE
 // Cancelling reads leads to TransportException: Received response with unknown sequence number
-) : AbstractFileByteChannel(isAppend, shouldCancelRead = false) {
+) : AbstractFileByteChannel(
+    isAppend,
+    shouldCancelRead = false,
+    bufferSize = bufferSize
+) {
     @Throws(IOException::class)
     override fun onReadAsync(position: Long, size: Int, timeoutMillis: Long): Future<ByteBuffer> =
         try {

@@ -26,7 +26,8 @@ import java.util.concurrent.Future
 abstract class AbstractFileByteChannel(
     private val isAppend: Boolean,
     private val shouldCancelRead: Boolean = true,
-    private val joinCancelledRead: Boolean = false
+    private val joinCancelledRead: Boolean = false,
+    private val bufferSize: Int = DEFAULT_BUFFER_SIZE
 ) : ForceableChannel, SeekableByteChannel {
     private var position = 0L
     private val readBuffer = ReadBuffer()
@@ -199,7 +200,7 @@ abstract class AbstractFileByteChannel(
     protected open fun onClose() {}
 
     private inner class ReadBuffer : Closeable {
-        private val buffer = ByteBuffer.allocate(BUFFER_SIZE).apply { limit(0) }
+        private val buffer = ByteBuffer.allocate(bufferSize).apply { limit(0) }
         private var bufferedPosition = 0L
 
         private var pendingRead: Future<ByteBuffer>? = null
@@ -253,7 +254,7 @@ abstract class AbstractFileByteChannel(
         }
 
         private fun readIntoBufferAsync(): Future<ByteBuffer> =
-            onReadAsync(bufferedPosition, BUFFER_SIZE, TIMEOUT_MILLIS)
+            onReadAsync(bufferedPosition, bufferSize, TIMEOUT_MILLIS)
 
         fun reposition(oldPosition: Long, newPosition: Long) {
             if (newPosition == oldPosition) {
@@ -293,7 +294,7 @@ abstract class AbstractFileByteChannel(
     }
 
     companion object {
-        private const val BUFFER_SIZE = 1024 * 1024
+        const val DEFAULT_BUFFER_SIZE = 1024 * 1024
         private const val TIMEOUT_MILLIS = 15_000L
     }
 }

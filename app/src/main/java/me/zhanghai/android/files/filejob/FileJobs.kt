@@ -6,14 +6,18 @@
 package me.zhanghai.android.files.filejob
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.SystemClock
+import android.text.format.Formatter
 import android.widget.Toast
 import androidx.annotation.AnyRes
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
+import androidx.core.app.NotificationCompat
 import java8.nio.file.CopyOption
 import java8.nio.file.DirectoryIteratorException
 import java8.nio.file.FileAlreadyExistsException
@@ -43,6 +47,7 @@ import me.zhanghai.android.files.provider.archive.archiveFile
 import me.zhanghai.android.files.provider.archive.archiver.ArchiveWriter
 import me.zhanghai.android.files.provider.archive.createArchiveRootPath
 import me.zhanghai.android.files.provider.archive.isArchivePath
+import me.zhanghai.android.files.provider.common.AbstractFileByteChannel
 import me.zhanghai.android.files.provider.common.ByteString
 import me.zhanghai.android.files.provider.common.ByteStringBuilder
 import me.zhanghai.android.files.provider.common.InvalidFileNameException
@@ -79,7 +84,9 @@ import me.zhanghai.android.files.provider.common.setOwner
 import me.zhanghai.android.files.provider.common.setSeLinuxContext
 import me.zhanghai.android.files.provider.common.toByteString
 import me.zhanghai.android.files.provider.common.toModeString
+import me.zhanghai.android.files.provider.smb.SmbPath
 import me.zhanghai.android.files.provider.linux.isLinuxPath
+import me.zhanghai.android.files.storage.SmbServerAuthenticator
 import me.zhanghai.android.files.util.asFileName
 import me.zhanghai.android.files.util.createInstallPackageIntent
 import me.zhanghai.android.files.util.createIntent
@@ -125,7 +132,8 @@ private fun FileJob.postNotification(
     max: Int,
     progress: Int,
     indeterminate: Boolean,
-    showCancel: Boolean
+    showCancel: Boolean,
+    style: NotificationCompat.Style? = null
 ) {
     val notification = fileJobNotificationTemplate.createBuilder(service).apply {
         setContentTitle(title)
@@ -133,6 +141,7 @@ private fun FileJob.postNotification(
         setSubText(subText)
         setContentInfo(info)
         setProgress(max, progress, indeterminate)
+        style?.let { setStyle(it) }
         // TODO
         //setContentIntent()
         if (showCancel) {
@@ -387,7 +396,11 @@ private fun FileJob.postTransferSizeNotification(
         max = maxLong.toInt()
         progress = progressLong.toInt()
     }
-    postNotification(title, text, null, null, max, progress, false, true)
+    val bufferBytes = getActiveBufferSizeBytes(currentSource, target)
+    val statsText = transferInfo.buildStatsText(service, bufferBytes)
+    val style = NotificationCompat.BigTextStyle()
+        .bigText(listOf(text, statsText).joinToString("\n"))
+    postNotification(title, text, statsText, null, max, progress, false, true, style)
 }
 
 private fun FileJob.postTransferCountNotification(
@@ -437,6 +450,10 @@ private class TransferInfo(scanInfo: ScanInfo, val target: Path?) {
         private set
 
     private var lastNotificationTimeMillis = 0L
+    private val startElapsedRealtime = SystemClock.elapsedRealtime()
+    private var lastStatsElapsedRealtime = startElapsedRealtime
+    private var bytesAtLastStats = 0L
+    private var peakBytesPerSecond = 0L
 
     fun incrementTransferredFileCount() {
         ++transferredFileCount
@@ -481,6 +498,62 @@ private class TransferInfo(scanInfo: ScanInfo, val target: Path?) {
             false
         }
     }
+
+    fun buildStatsText(context: Context, bufferBytes: Int): String {
+        val now = SystemClock.elapsedRealtime()
+        val elapsedSinceStart = (now - startElapsedRealtime).coerceAtLeast(1L)
+        val averageBytesPerSecond = if (transferredSize > 0) {
+            transferredSize * 1000 / elapsedSinceStart
+        } else {
+            0L
+        }
+        val elapsedSinceLast = (now - lastStatsElapsedRealtime).coerceAtLeast(1L)
+        val deltaBytes = transferredSize - bytesAtLastStats
+        val currentBytesPerSecond = if (deltaBytes > 0 && elapsedSinceLast > 0) {
+            (deltaBytes * 1000 / elapsedSinceLast).coerceAtLeast(0L)
+        } else {
+            0L
+        }
+        if (currentBytesPerSecond > peakBytesPerSecond) {
+            peakBytesPerSecond = currentBytesPerSecond
+        }
+        bytesAtLastStats = transferredSize
+        lastStatsElapsedRealtime = now
+
+        val currentSpeedText = formatSpeed(context, currentBytesPerSecond)
+        val averageSpeedText = formatSpeed(context, averageBytesPerSecond)
+        val peakSpeedText = formatSpeed(context, peakBytesPerSecond)
+        val bufferText = formatBuffer(context, bufferBytes.toLong())
+        return context.getString(
+            R.string.file_job_transfer_stats_format,
+            currentSpeedText,
+            averageSpeedText,
+            peakSpeedText,
+            bufferText
+        )
+    }
+}
+
+private fun formatSpeed(context: Context, bytesPerSecond: Long): String {
+    val speed = Formatter.formatFileSize(context, bytesPerSecond.coerceAtLeast(0L))
+    return context.getString(R.string.file_job_transfer_speed_format, speed)
+}
+
+private fun formatBuffer(context: Context, bytes: Long): String =
+    context.getString(
+        R.string.file_job_transfer_buffer_format,
+        Formatter.formatFileSize(context, bytes.coerceAtLeast(0L))
+    )
+
+private fun getActiveBufferSizeBytes(primary: Path?, secondary: Path?): Int {
+    detectSmbBufferSize(primary)?.let { return it }
+    detectSmbBufferSize(secondary)?.let { return it }
+    return AbstractFileByteChannel.DEFAULT_BUFFER_SIZE
+}
+
+private fun detectSmbBufferSize(path: Path?): Int? = when (path) {
+    is SmbPath -> SmbServerAuthenticator.getReadaheadBufferSizeOrDefault(path.authority)
+    else -> null
 }
 
 // TODO: Make invalid file name, remount etc user actions as well.
@@ -2333,5 +2406,9 @@ private fun FileJob.postWriteNotification(transferInfo: TransferInfo) {
     )
     val max = size.toInt()
     val progress = transferredSize.toInt()
-    postNotification(title, text, null, null, max, progress, false, true)
+    val bufferBytes = getActiveBufferSizeBytes(null, target)
+    val statsText = transferInfo.buildStatsText(service, bufferBytes)
+    val style = NotificationCompat.BigTextStyle()
+        .bigText(listOf(text, statsText).joinToString("\n"))
+    postNotification(title, text, statsText, null, max, progress, false, true, style)
 }

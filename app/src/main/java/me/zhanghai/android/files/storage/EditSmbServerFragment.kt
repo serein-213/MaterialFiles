@@ -94,6 +94,12 @@ class EditSmbServerFragment : Fragment() {
             onAuthenticationTypeChanged(authenticationType)
             updateNamePlaceholder()
         }
+        binding.readaheadBufferEdit.setAdapter(
+            UnfilteredArrayAdapter(
+                binding.readaheadBufferEdit.context, R.layout.dropdown_item,
+                objects = SmbReadaheadBufferSize.entries.map { getString(it.labelRes) }
+            )
+        )
         binding.usernameEdit.hideTextInputLayoutErrorOnTextChange(binding.usernameLayout)
         binding.usernameEdit.doAfterTextChanged { updateNamePlaceholder() }
         binding.domainEdit.doAfterTextChanged { updateNamePlaceholder() }
@@ -149,11 +155,13 @@ class EditSmbServerFragment : Fragment() {
                 }
                 binding.pathEdit.setText(server.relativePath)
                 binding.nameEdit.setText(server.customName)
+                readaheadBufferSize = server.readaheadBufferSize
             } else {
                 val host = args.host
                 if (host != null) {
                     binding.hostEdit.setText(host)
                 }
+                readaheadBufferSize = SmbReadaheadBufferSize.DEFAULT
             }
         }
     }
@@ -210,6 +218,28 @@ class EditSmbServerFragment : Fragment() {
         binding.passwordAuthenticationLayout.isVisible =
             authenticationType == AuthenticationType.PASSWORD
     }
+
+    private var readaheadBufferSize: SmbReadaheadBufferSize
+        get() {
+            val adapter = binding.readaheadBufferEdit.adapter ?: return SmbReadaheadBufferSize.DEFAULT
+            if (adapter.count == 0) {
+                return SmbReadaheadBufferSize.DEFAULT
+            }
+            val items = List(adapter.count) { adapter.getItem(it) as CharSequence }
+            val selectedItem = binding.readaheadBufferEdit.text
+            val selectedIndex = items.indexOfFirst { TextUtils.equals(it, selectedItem) }
+            return SmbReadaheadBufferSize.entries.getOrElse(selectedIndex) {
+                SmbReadaheadBufferSize.DEFAULT
+            }
+        }
+        set(value) {
+            val adapter = binding.readaheadBufferEdit.adapter ?: return
+            if (adapter.count <= value.ordinal) {
+                return
+            }
+            val item = adapter.getItem(value.ordinal) as CharSequence
+            binding.readaheadBufferEdit.setText(item, false)
+        }
 
     private fun saveOrAdd() {
         val server = getServerOrSetError() ?: return
@@ -318,7 +348,8 @@ class EditSmbServerFragment : Fragment() {
             return null
         }
         val authority = Authority(host!!, port!!, username!!, domain)
-        return SmbServer(args.server?.id, name, authority, password, path)
+        val selectedReadaheadBufferSize = readaheadBufferSize
+        return SmbServer(args.server?.id, name, authority, password, path, selectedReadaheadBufferSize)
     }
 
     @Parcelize

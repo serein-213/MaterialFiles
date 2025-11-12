@@ -115,6 +115,9 @@
     </plurals>
     <string name="file_job_transfer_size_notification_text_one_format">%1$s / %2$s</string>
     <string name="file_job_transfer_size_notification_text_multiple_format">%1$,d / %2$,d</string>
+    <string name="file_job_transfer_speed_format">%s/s</string>
+    <string name="file_job_transfer_buffer_format">Buffer %s</string>
+    <string name="file_job_transfer_stats_format">Current %1$s | Avg %2$s | Peak %3$s | Buffer %4$s</string>
     <plurals name="file_job_delete_scan_notification_title_format">
         <item quantity="one">Preparing to delete %1$,d file</item>
         <item quantity="other">Preparing to delete %1$,d files</item>
@@ -640,6 +643,11 @@
     <string name="storage_edit_smb_server_domain">Domain</string>
     <string name="storage_edit_smb_server_connect_and_add">Connect and add</string>
     <string name="storage_edit_smb_server_add">Add</string>
+    <string name="storage_edit_smb_server_readahead_buffer_size">Read-ahead buffer</string>
+    <string name="storage_edit_smb_server_readahead_buffer_size_1_mib">1 MiB</string>
+    <string name="storage_edit_smb_server_readahead_buffer_size_4_mib">4 MiB</string>
+    <string name="storage_edit_smb_server_readahead_buffer_size_8_mib">8 MiB</string>
+    <string name="storage_edit_smb_server_readahead_buffer_size_12_mib">12 MiB</string>
     <string name="storage_edit_webdav_server_title_edit">Edit WebDAV server</string>
     <string name="storage_edit_webdav_server_title_add">Add WebDAV server</string>
     <string name="storage_edit_webdav_server_host">Hostname</string>

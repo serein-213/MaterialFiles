@@ -13,14 +13,11 @@ import me.zhanghai.android.files.util.valueCompat
 object SmbServerAuthenticator : Authenticator {
     private val transientServers = mutableSetOf<SmbServer>()
 
-    override fun getPassword(authority: Authority): String? {
-        val server = synchronized(transientServers) {
-            transientServers.find { it.authority == authority }
-        } ?: Settings.STORAGES.valueCompat.find {
-            it is SmbServer && it.authority == authority
-        } as SmbServer?
-        return server?.password
-    }
+    override fun getPassword(authority: Authority): String? =
+        findServer(authority)?.password
+
+    override fun getReadaheadBufferSize(authority: Authority): Int =
+        findServer(authority)?.readaheadBufferSize?.bytes ?: SmbReadaheadBufferSize.DEFAULT.bytes
 
     fun addTransientServer(server: SmbServer) {
         synchronized(transientServers) { transientServers += server }
@@ -29,4 +26,13 @@ object SmbServerAuthenticator : Authenticator {
     fun removeTransientServer(server: SmbServer) {
         synchronized(transientServers) { transientServers -= server }
     }
+
+    fun getReadaheadBufferSizeOrDefault(authority: Authority): Int =
+        getReadaheadBufferSize(authority)
+
+    private fun findServer(authority: Authority): SmbServer? =
+        synchronized(transientServers) { transientServers.find { it.authority == authority } }
+            ?: Settings.STORAGES.valueCompat.find {
+                it is SmbServer && it.authority == authority
+            } as SmbServer?
 }
