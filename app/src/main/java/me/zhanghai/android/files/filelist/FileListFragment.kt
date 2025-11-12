@@ -95,6 +95,7 @@ import me.zhanghai.android.files.ui.ScrollingViewOnApplyWindowInsetsListener
 import me.zhanghai.android.files.ui.SpeedDialViewOnBackPressedCallback
 import me.zhanghai.android.files.ui.ThemedFastScroller
 import me.zhanghai.android.files.ui.ToolbarActionMode
+import me.zhanghai.android.files.util.addOnScrollListener
 import me.zhanghai.android.files.util.DebouncedRunnable
 import me.zhanghai.android.files.util.Failure
 import me.zhanghai.android.files.util.Loading
@@ -181,6 +182,10 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
 
     private lateinit var adapter: FileListAdapter
 
+    // While the list is actively scrolling, defer heavy list diffing to avoid jank.
+    private var isListScrolling = false
+    private var pendingFileListWhileScrolling: Stateful<List<FileItem>>? = null
+
     private val debouncedSearchRunnable = DebouncedRunnable(Handler(Looper.getMainLooper()), 1000) {
         if (!isResumed || !viewModel.isSearchViewExpanded) {
             return@DebouncedRunnable
@@ -247,6 +252,22 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val fastScroller = ThemedFastScroller.create(binding.recyclerView)
         binding.recyclerView.setOnApplyWindowInsetsListener(
             ScrollingViewOnApplyWindowInsetsListener(binding.recyclerView, fastScroller)
+        )
+        // Defer adapter updates while user is scrolling to prevent frame drops when directory
+        // observers trigger frequent refresh (e.g., during file transfers).
+        binding.recyclerView.addOnScrollListener(
+            onScrollStateChanged = { _, newState ->
+                val scrolling = newState != RecyclerView.SCROLL_STATE_IDLE
+                val wasScrolling = isListScrolling
+                isListScrolling = scrolling
+                if (wasScrolling && !scrolling) {
+                    // Now idle: apply the latest pending dataset if any.
+                    pendingFileListWhileScrolling?.let { pending ->
+                        pendingFileListWhileScrolling = null
+                        onFileListChanged(pending)
+                    }
+                }
+            }
         )
         binding.speedDialView.inflate(R.menu.file_list_speed_dial)
         binding.speedDialView.setOnActionSelectedListener {
@@ -609,11 +630,16 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
         }
         binding.emptyView.fadeToVisibilityUnsafe(stateful is Success && !hasFiles)
-        if (files != null) {
-            updateAdapterFileList()
+        if (isListScrolling) {
+            // Buffer the latest state and skip heavy adapter updates until idle.
+            pendingFileListWhileScrolling = stateful
         } else {
-            // This resets animation as well.
-            adapter.clear()
+            if (files != null) {
+                updateAdapterFileList()
+            } else {
+                // This resets animation as well.
+                adapter.clear()
+            }
         }
         if (stateful is Success) {
             viewModel.pendingState?.let { layoutManager.onRestoreInstanceState(it) }
