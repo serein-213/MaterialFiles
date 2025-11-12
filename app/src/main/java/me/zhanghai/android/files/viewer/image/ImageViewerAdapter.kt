@@ -5,6 +5,7 @@
 
 package me.zhanghai.android.files.viewer.image
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.view.View
 import android.view.ViewGroup
@@ -24,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import me.zhanghai.android.files.coil.fadeIn
+import com.davemorrissey.labs.subscaleview.decoder.SkiaImageDecoder
+import com.davemorrissey.labs.subscaleview.decoder.SkiaImageRegionDecoder
 import me.zhanghai.android.files.databinding.ImageViewerItemBinding
 import me.zhanghai.android.files.file.MimeType
 import me.zhanghai.android.files.file.asMimeType
@@ -104,7 +107,16 @@ class ImageViewerAdapter(
             binding.image.apply {
                 isVisible = true
                 load(path to imageInfo.attributes) {
-                    size(Size.ORIGINAL)
+                    // 始终按 ImageView 尺寸解码，避免 JPG/PNG/GIF 原图（尤其是 SMB 远程文件）导致 OOM。
+                    // 不再调用 size(Size.ORIGINAL)。
+                    // 对于特别大的 JPEG，降为 RGB_565 进一步降低堆占用。
+                    val pixelCount = imageInfo.width.toLong() * imageInfo.height.toLong()
+                    val isJpeg = imageInfo.mimeType.type == "image" &&
+                        (imageInfo.mimeType.subtype.equals("jpeg", ignoreCase = true)
+                            || imageInfo.mimeType.subtype.equals("jpg", ignoreCase = true))
+                    if (pixelCount > INLINE_ORIGINAL_PIXELS_LIMIT && isJpeg) {
+                        bitmapConfig(Bitmap.Config.RGB_565)
+                    }
                     fadeIn(context.shortAnimTime)
                     listener(
                         onSuccess = { _, _ -> binding.progress.fadeOutUnsafe() },
@@ -116,6 +128,11 @@ class ImageViewerAdapter(
             binding.largeImage.apply {
                 setDoubleTapZoomDuration(300)
                 orientation = SubsamplingScaleImageView.ORIENTATION_USE_EXIF
+                // Reduce tile memory usage for very large images by using RGB_565 tiles.
+                setBitmapDecoderFactory { SkiaImageDecoder(android.graphics.Bitmap.Config.RGB_565) }
+                setRegionDecoderFactory { SkiaImageRegionDecoder(android.graphics.Bitmap.Config.RGB_565) }
+                // Conservative tile size for lower memory footprint.
+                setMinimumTileDpi(160)
                 // Otherwise OnImageEventListener.onReady() is never called.
                 isVisible = true
                 alpha = 0f
@@ -181,6 +198,9 @@ class ImageViewerAdapter(
     companion object {
         // @see android.graphics.RecordingCanvas#MAX_BITMAP_SIZE
         private const val MAX_BITMAP_SIZE = 100 * 1024 * 1024
+        // Avoid loading at original size into a single Bitmap when pixel count exceeds this.
+        // 12 MP ~ 48MB in ARGB_8888, still risky on low-memory devices.
+        private const val INLINE_ORIGINAL_PIXELS_LIMIT = 12_000_000L
     }
 
     class ViewHolder(val binding: ImageViewerItemBinding) : RecyclerView.ViewHolder(binding.root)
