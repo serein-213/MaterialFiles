@@ -9,4 +9,6 @@ interface Authenticator {
     fun getPassword(authority: Authority): String?
 
     fun getReadaheadBufferSize(authority: Authority): Int
+
+    fun getUploadBufferSize(authority: Authority): Int
 }

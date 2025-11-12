@@ -648,6 +648,11 @@
     <string name="storage_edit_smb_server_readahead_buffer_size_4_mib">4 MiB</string>
     <string name="storage_edit_smb_server_readahead_buffer_size_8_mib">8 MiB</string>
     <string name="storage_edit_smb_server_readahead_buffer_size_12_mib">12 MiB</string>
+    <string name="storage_edit_smb_server_upload_buffer_size">Upload chunk size</string>
+    <string name="storage_edit_smb_server_upload_buffer_size_1_mib">1 MiB</string>
+    <string name="storage_edit_smb_server_upload_buffer_size_4_mib">4 MiB</string>
+    <string name="storage_edit_smb_server_upload_buffer_size_8_mib">8 MiB</string>
+    <string name="storage_edit_smb_server_upload_buffer_size_12_mib">12 MiB</string>
     <string name="storage_edit_webdav_server_title_edit">Edit WebDAV server</string>
     <string name="storage_edit_webdav_server_title_add">Add WebDAV server</string>
     <string name="storage_edit_webdav_server_host">Hostname</string>

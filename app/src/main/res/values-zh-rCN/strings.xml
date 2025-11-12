@@ -511,6 +511,11 @@
     <string name="storage_edit_smb_server_readahead_buffer_size_4_mib">4 MiB</string>
     <string name="storage_edit_smb_server_readahead_buffer_size_8_mib">8 MiB</string>
     <string name="storage_edit_smb_server_readahead_buffer_size_12_mib">12 MiB</string>
+    <string name="storage_edit_smb_server_upload_buffer_size">上传块大小</string>
+    <string name="storage_edit_smb_server_upload_buffer_size_1_mib">1 MiB</string>
+    <string name="storage_edit_smb_server_upload_buffer_size_4_mib">4 MiB</string>
+    <string name="storage_edit_smb_server_upload_buffer_size_8_mib">8 MiB</string>
+    <string name="storage_edit_smb_server_upload_buffer_size_12_mib">12 MiB</string>
     <string name="storage_edit_webdav_server_title_edit">编辑 WebDAV 服务器</string>
     <string name="storage_edit_webdav_server_title_add">添加 WebDAV 服务器</string>
     <string name="storage_edit_webdav_server_host">主机名</string>

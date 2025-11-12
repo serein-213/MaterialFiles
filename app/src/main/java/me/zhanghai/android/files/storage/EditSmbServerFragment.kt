@@ -100,6 +100,12 @@ class EditSmbServerFragment : Fragment() {
                 objects = SmbReadaheadBufferSize.entries.map { getString(it.labelRes) }
             )
         )
+        binding.uploadBufferEdit.setAdapter(
+            UnfilteredArrayAdapter(
+                binding.uploadBufferEdit.context, R.layout.dropdown_item,
+                objects = SmbUploadBufferSize.entries.map { getString(it.labelRes) }
+            )
+        )
         binding.usernameEdit.hideTextInputLayoutErrorOnTextChange(binding.usernameLayout)
         binding.usernameEdit.doAfterTextChanged { updateNamePlaceholder() }
         binding.domainEdit.doAfterTextChanged { updateNamePlaceholder() }
@@ -156,12 +162,14 @@ class EditSmbServerFragment : Fragment() {
                 binding.pathEdit.setText(server.relativePath)
                 binding.nameEdit.setText(server.customName)
                 readaheadBufferSize = server.readaheadBufferSize
+                uploadBufferSize = server.uploadBufferSize
             } else {
                 val host = args.host
                 if (host != null) {
                     binding.hostEdit.setText(host)
                 }
                 readaheadBufferSize = SmbReadaheadBufferSize.DEFAULT
+                uploadBufferSize = SmbUploadBufferSize.DEFAULT
             }
         }
     }
@@ -239,6 +247,28 @@ class EditSmbServerFragment : Fragment() {
             }
             val item = adapter.getItem(value.ordinal) as CharSequence
             binding.readaheadBufferEdit.setText(item, false)
+        }
+
+    private var uploadBufferSize: SmbUploadBufferSize
+        get() {
+            val adapter = binding.uploadBufferEdit.adapter ?: return SmbUploadBufferSize.DEFAULT
+            if (adapter.count == 0) {
+                return SmbUploadBufferSize.DEFAULT
+            }
+            val items = List(adapter.count) { adapter.getItem(it) as CharSequence }
+            val selectedItem = binding.uploadBufferEdit.text
+            val selectedIndex = items.indexOfFirst { TextUtils.equals(it, selectedItem) }
+            return SmbUploadBufferSize.entries.getOrElse(selectedIndex) {
+                SmbUploadBufferSize.DEFAULT
+            }
+        }
+        set(value) {
+            val adapter = binding.uploadBufferEdit.adapter ?: return
+            if (adapter.count <= value.ordinal) {
+                return
+            }
+            val item = adapter.getItem(value.ordinal) as CharSequence
+            binding.uploadBufferEdit.setText(item, false)
         }
 
     private fun saveOrAdd() {
@@ -349,7 +379,16 @@ class EditSmbServerFragment : Fragment() {
         }
         val authority = Authority(host!!, port!!, username!!, domain)
         val selectedReadaheadBufferSize = readaheadBufferSize
-        return SmbServer(args.server?.id, name, authority, password, path, selectedReadaheadBufferSize)
+        val selectedUploadBufferSize = uploadBufferSize
+        return SmbServer(
+            args.server?.id,
+            name,
+            authority,
+            password,
+            path,
+            selectedReadaheadBufferSize,
+            selectedUploadBufferSize
+        )
     }
 
     @Parcelize

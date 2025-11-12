@@ -24,7 +24,8 @@ class SmbServer(
     val authority: Authority,
     val password: String,
     val relativePath: String,
-    val readaheadBufferSize: SmbReadaheadBufferSize = SmbReadaheadBufferSize.DEFAULT
+    val readaheadBufferSize: SmbReadaheadBufferSize = SmbReadaheadBufferSize.DEFAULT,
+    val uploadBufferSize: SmbUploadBufferSize = SmbUploadBufferSize.DEFAULT
 ) : Storage() {
     constructor(
         id: Long?,
@@ -32,14 +33,16 @@ class SmbServer(
         authority: Authority,
         password: String,
         relativePath: String,
-        readaheadBufferSize: SmbReadaheadBufferSize = SmbReadaheadBufferSize.DEFAULT
+        readaheadBufferSize: SmbReadaheadBufferSize = SmbReadaheadBufferSize.DEFAULT,
+        uploadBufferSize: SmbUploadBufferSize = SmbUploadBufferSize.DEFAULT
     ) : this(
         id ?: Random.nextLong(),
         customName,
         authority,
         password,
         relativePath,
-        readaheadBufferSize
+        readaheadBufferSize,
+        uploadBufferSize
     )
 
     override val iconRes: Int

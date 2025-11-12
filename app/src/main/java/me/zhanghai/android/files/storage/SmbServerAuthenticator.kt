@@ -19,6 +19,9 @@ object SmbServerAuthenticator : Authenticator {
     override fun getReadaheadBufferSize(authority: Authority): Int =
         findServer(authority)?.readaheadBufferSize?.bytes ?: SmbReadaheadBufferSize.DEFAULT.bytes
 
+    override fun getUploadBufferSize(authority: Authority): Int =
+        findServer(authority)?.uploadBufferSize?.bytes ?: SmbUploadBufferSize.DEFAULT.bytes
+
     fun addTransientServer(server: SmbServer) {
         synchronized(transientServers) { transientServers += server }
     }
@@ -29,6 +32,9 @@ object SmbServerAuthenticator : Authenticator {
 
     fun getReadaheadBufferSizeOrDefault(authority: Authority): Int =
         getReadaheadBufferSize(authority)
+
+    fun getUploadBufferSizeOrDefault(authority: Authority): Int =
+        getUploadBufferSize(authority)
 
     private fun findServer(authority: Authority): SmbServer? =
         synchronized(transientServers) { transientServers.find { it.authority == authority } }

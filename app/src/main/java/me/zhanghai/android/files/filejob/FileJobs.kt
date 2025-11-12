@@ -545,15 +545,20 @@ private fun formatBuffer(context: Context, bytes: Long): String =
         Formatter.formatFileSize(context, bytes.coerceAtLeast(0L))
     )
 
-private fun getActiveBufferSizeBytes(primary: Path?, secondary: Path?): Int {
-    detectSmbBufferSize(primary)?.let { return it }
-    detectSmbBufferSize(secondary)?.let { return it }
-    return AbstractFileByteChannel.DEFAULT_BUFFER_SIZE
-}
-
-private fun detectSmbBufferSize(path: Path?): Int? = when (path) {
-    is SmbPath -> SmbServerAuthenticator.getReadaheadBufferSizeOrDefault(path.authority)
-    else -> null
+private fun getActiveBufferSizeBytes(source: Path?, target: Path?): Int {
+    val sourceSmb = source as? SmbPath
+    val targetSmb = target as? SmbPath
+    return when {
+        sourceSmb != null && targetSmb == null ->
+            SmbServerAuthenticator.getReadaheadBufferSizeOrDefault(sourceSmb.authority)
+        targetSmb != null && sourceSmb == null ->
+            SmbServerAuthenticator.getUploadBufferSizeOrDefault(targetSmb.authority)
+        sourceSmb != null ->
+            SmbServerAuthenticator.getReadaheadBufferSizeOrDefault(sourceSmb.authority)
+        targetSmb != null ->
+            SmbServerAuthenticator.getUploadBufferSizeOrDefault(targetSmb.authority)
+        else -> AbstractFileByteChannel.DEFAULT_BUFFER_SIZE
+    }
 }
 
 // TODO: Make invalid file name, remount etc user actions as well.

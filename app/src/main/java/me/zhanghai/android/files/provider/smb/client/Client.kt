@@ -81,8 +81,9 @@ object Client {
         } catch (e: SMBRuntimeException) {
             throw ClientException(e)
         }
-        val bufferSize = authenticator.getReadaheadBufferSize(path.authority)
-        return FileByteChannel(file, isAppend, bufferSize)
+        val readBufferSize = authenticator.getReadaheadBufferSize(path.authority)
+        val writeBufferSize = authenticator.getUploadBufferSize(path.authority)
+        return FileByteChannel(file, isAppend, readBufferSize, writeBufferSize)
     }
 
     @Throws(ClientException::class)

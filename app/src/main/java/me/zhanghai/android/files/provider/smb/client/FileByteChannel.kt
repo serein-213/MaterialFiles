@@ -28,12 +28,13 @@ import java.util.concurrent.Future
 class FileByteChannel(
     private val file: File,
     isAppend: Boolean,
-    bufferSize: Int = AbstractFileByteChannel.DEFAULT_BUFFER_SIZE
+    readBufferSize: Int = AbstractFileByteChannel.DEFAULT_BUFFER_SIZE,
+    private val writeChunkSize: Int = AbstractFileByteChannel.DEFAULT_BUFFER_SIZE
 // Cancelling reads leads to TransportException: Received response with unknown sequence number
 ) : AbstractFileByteChannel(
     isAppend,
     shouldCancelRead = false,
-    bufferSize = bufferSize
+    bufferSize = readBufferSize
 ) {
     @Throws(IOException::class)
     override fun onReadAsync(position: Long, size: Int, timeoutMillis: Long): Future<ByteBuffer> =
@@ -67,7 +68,7 @@ class FileByteChannel(
     override fun onWrite(position: Long, source: ByteBuffer) {
         val sourcePosition = source.position()
         val bytesWritten = try {
-            file.write(ByteBufferChunkProvider(source, position))
+            file.write(ByteBufferChunkProvider(source, position, writeChunkSize))
         } catch (e: SMBRuntimeException) {
             throw e.toIOException()
         }
@@ -129,7 +130,8 @@ class FileByteChannel(
 
     private class ByteBufferChunkProvider(
         private val buffer: ByteBuffer,
-        offset: Long
+        offset: Long,
+        private val maxChunkSize: Int
     ) : ByteChunkProvider() {
         init {
             this.offset = offset
@@ -142,7 +144,7 @@ class FileByteChannel(
         override fun prepareWrite(maxBytesToPrepare: Int) {}
 
         override fun getChunk(chunk: ByteArray): Int {
-            val length = chunk.size.coerceAtMost(buffer.remaining())
+            val length = chunk.size.coerceAtMost(maxChunkSize).coerceAtMost(buffer.remaining())
             buffer.get(chunk, 0, length)
             return length
         }
