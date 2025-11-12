@@ -40,18 +40,24 @@ internal object ForeignCopyMove {
         }
         when {
             sourceAttributes.isRegularFile -> {
-                if (copyOptions.replaceExisting) {
-                    target.deleteIfExists()
-                }
                 val openOptions = if (copyOptions.noFollowLinks) {
                     arrayOf(LinkOption.NOFOLLOW_LINKS)
                 } else {
                     emptyArray()
                 }
                 source.newInputStream(*openOptions).use { inputStream ->
-                    val outputStream = target.newOutputStream(
-                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
-                    )
+                    // Prefer CREATE_NEW to avoid wiping existing file first; on conflict and
+                    // replaceExisting=true, fall back to TRUNCATE_EXISTING.
+                    val outputStream = try {
+                        target.newOutputStream(
+                            StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE
+                        )
+                    } catch (e: FileAlreadyExistsException) {
+                        if (!copyOptions.replaceExisting) throw e
+                        target.newOutputStream(
+                            StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING
+                        )
+                    }
                     var successful = false
                     try {
                         inputStream.copyTo(
@@ -64,12 +70,15 @@ internal object ForeignCopyMove {
                             outputStream.close()
                         } finally {
                             if (!successful) {
-                                try {
-                                    target.deleteIfExists()
-                                } catch (e: IOException) {
-                                    e.printStackTrace()
-                                } catch (e: UnsupportedOperationException) {
-                                    e.printStackTrace()
+                                // Do not delete existing file on failure in overwrite mode.
+                                if (!copyOptions.replaceExisting) {
+                                    try {
+                                        target.deleteIfExists()
+                                    } catch (e: IOException) {
+                                        e.printStackTrace()
+                                    } catch (e: UnsupportedOperationException) {
+                                        e.printStackTrace()
+                                    }
                                 }
                             }
                         }

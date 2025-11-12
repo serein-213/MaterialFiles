@@ -71,16 +71,11 @@ internal object SmbCopyMove {
             enumSetOf(FileAttributes.FILE_ATTRIBUTE_NORMAL)
         }
         if (sourceIsRegularFile) {
-            if (targetInformation != null) {
-                try {
-                    Client.delete(target)
-                } catch (e: ClientException) {
-                    val exception = e.toFileSystemException(target.toString())
-                    if (exception !is NoSuchFileException) {
-                        throw exception
-                    }
-                }
-            }
+            // We no longer pre-delete; Client.copyFile() now uses FILE_OVERWRITE_IF safely.
+            // Reduce UI churn while copying a large file by pausing/throttling watch on target dir.
+            val targetParent = target.parent
+            SmbWatchCoordinator.markBusy(targetParent)
+            SmbWatchCoordinator.pause(targetParent)
             try {
                 Client.copyFile(
                     source, target, copyOptions.copyAttributes, copyOptions.noFollowLinks,
@@ -90,6 +85,9 @@ internal object SmbCopyMove {
                 (e.cause as? InterruptedIOException)?.let { throw it }
                 e.maybeThrowInvalidFileNameException(target.toString())
                 throw e.toFileSystemException(target.toString())
+            } finally {
+                SmbWatchCoordinator.resume(targetParent)
+                SmbWatchCoordinator.unmarkBusy(targetParent)
             }
         } else if (sourceIsDirectory) {
             if (targetInformation != null) {
@@ -197,6 +195,9 @@ internal object SmbCopyMove {
             }
         }
         var renameSuccessful = false
+        val targetParentForMove = target.parent
+        SmbWatchCoordinator.markBusy(targetParentForMove)
+        SmbWatchCoordinator.pause(targetParentForMove)
         try {
             Client.rename(source, target)
             renameSuccessful = true
@@ -207,6 +208,9 @@ internal object SmbCopyMove {
                 throw e.toFileSystemException(source.toString(), target.toString())
             }
             // Ignored.
+        } finally {
+            SmbWatchCoordinator.resume(targetParentForMove)
+            SmbWatchCoordinator.unmarkBusy(targetParentForMove)
         }
         if (renameSuccessful) {
             copyOptions.progressListener?.invoke(sourceInformation.endOfFile)

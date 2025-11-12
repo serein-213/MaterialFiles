@@ -16,6 +16,11 @@ import java.nio.ByteBuffer
 
 class LocalWatchService : AbstractWatchService<LocalWatchKey>() {
     private val keys = mutableMapOf<Path, LocalWatchKey>()
+    // Debounce map to suppress excessive ENTRY_MODIFY bursts during large writes (e.g., downloads).
+    private val lastEmitMillis = mutableMapOf<Path, Long>()
+    private val debounceMillis: Long =
+        (System.getProperty("local.watch.debounceMillis")?.toLongOrNull() ?: 350L)
+            .coerceIn(0L, 2000L)
 
     init {
         synchronized(services) { services.add(this) }
@@ -67,12 +72,25 @@ class LocalWatchService : AbstractWatchService<LocalWatchKey>() {
         synchronized(keys) {
             for ((keyPath, key) in keys) {
                 if (keyPath == path || keyPath == pathParent) {
+                    // Suppress events when the directory is paused.
+                    if (LocalWatchCoordinator.isPaused(keyPath.parent)) {
+                        continue
+                    }
                     if (kind !in key.kinds) {
                         continue
                     }
                     if (FileSystemProviders.overflowWatchEvents) {
                         key.addEvent(StandardWatchEventKinds.OVERFLOW, null)
                     } else {
+                        if (kind == StandardWatchEventKinds.ENTRY_MODIFY && debounceMillis > 0) {
+                            val now = System.currentTimeMillis()
+                            val last = lastEmitMillis[keyPath] ?: 0L
+                            if (now - last < debounceMillis) {
+                                // Skip bursty modify within debounce window
+                                continue
+                            }
+                            lastEmitMillis[keyPath] = now
+                        }
                         key.addEvent(kind, path)
                     }
                 }
@@ -117,22 +135,35 @@ private class NotifyEntryModifiedNonForceableSeekableByteChannel(
     channel: SeekableByteChannel,
     private val path: Path
 ) : DelegateNonForceableSeekableByteChannel(channel) {
+    private val parent = path.parent
+    private var paused = false
     override fun write(src: ByteBuffer): Int {
-        return super.write(src).also {
-            LocalWatchService.onEntryModified(path)
+        if (!paused) {
+            LocalWatchCoordinator.markBusy(parent)
+            LocalWatchCoordinator.pause(parent)
+            paused = true
         }
+        return super.write(src)
     }
 
     override fun truncate(size: Long): SeekableByteChannel {
-        return super.truncate(size).also {
-            LocalWatchService.onEntryModified(path)
+        if (!paused) {
+            LocalWatchCoordinator.markBusy(parent)
+            LocalWatchCoordinator.pause(parent)
+            paused = true
         }
+        return super.truncate(size)
     }
 
     override fun close() {
         super.close()
-
+        // Emit a single coalesced modify and resume.
         LocalWatchService.onEntryModified(path)
+        if (paused) {
+            LocalWatchCoordinator.resume(parent)
+            LocalWatchCoordinator.unmarkBusy(parent)
+            paused = false
+        }
     }
 }
 
@@ -140,22 +171,34 @@ private class NotifyEntryModifiedForceableSeekableByteChannel(
     channel: SeekableByteChannel,
     private val path: Path
 ) : DelegateForceableSeekableByteChannel(channel) {
+    private val parent = path.parent
+    private var paused = false
     override fun write(src: ByteBuffer): Int {
-        return super.write(src).also {
-            LocalWatchService.onEntryModified(path)
+        if (!paused) {
+            LocalWatchCoordinator.markBusy(parent)
+            LocalWatchCoordinator.pause(parent)
+            paused = true
         }
+        return super.write(src)
     }
 
     override fun truncate(size: Long): SeekableByteChannel {
-        return super.truncate(size).also {
-            LocalWatchService.onEntryModified(path)
+        if (!paused) {
+            LocalWatchCoordinator.markBusy(parent)
+            LocalWatchCoordinator.pause(parent)
+            paused = true
         }
+        return super.truncate(size)
     }
 
     override fun close() {
         super.close()
-
         LocalWatchService.onEntryModified(path)
+        if (paused) {
+            LocalWatchCoordinator.resume(parent)
+            LocalWatchCoordinator.unmarkBusy(parent)
+            paused = false
+        }
     }
 }
 
@@ -163,33 +206,47 @@ class NotifyEntryModifiedOutputStream(
     outputStream: OutputStream,
     private val path: Path
 ) : DelegateOutputStream(outputStream) {
+    private val parent = path.parent
+    private var paused = false
     override fun write(b: Int) {
+        if (!paused) {
+            LocalWatchCoordinator.markBusy(parent)
+            LocalWatchCoordinator.pause(parent)
+            paused = true
+        }
         super.write(b)
-
-        LocalWatchService.onEntryModified(path)
     }
 
     override fun write(b: ByteArray) {
+        if (!paused) {
+            LocalWatchCoordinator.markBusy(parent)
+            LocalWatchCoordinator.pause(parent)
+            paused = true
+        }
         super.write(b)
-
-        LocalWatchService.onEntryModified(path)
     }
 
     override fun write(b: ByteArray, off: Int, len: Int) {
+        if (!paused) {
+            LocalWatchCoordinator.markBusy(parent)
+            LocalWatchCoordinator.pause(parent)
+            paused = true
+        }
         super.write(b, off, len)
-
-        LocalWatchService.onEntryModified(path)
     }
 
     override fun flush() {
+        // Avoid emitting per-flush modify while paused; still flush data.
         super.flush()
-
-        LocalWatchService.onEntryModified(path)
     }
 
     override fun close() {
         super.close()
-
         LocalWatchService.onEntryModified(path)
+        if (paused) {
+            LocalWatchCoordinator.resume(parent)
+            LocalWatchCoordinator.unmarkBusy(parent)
+            paused = false
+        }
     }
 }

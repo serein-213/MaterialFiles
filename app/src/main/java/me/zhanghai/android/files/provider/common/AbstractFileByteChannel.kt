@@ -293,7 +293,9 @@ abstract class AbstractFileByteChannel(
     }
 
     companion object {
-        private const val BUFFER_SIZE = 1024 * 1024
-        private const val TIMEOUT_MILLIS = 15_000L
+        // Increase default read buffer to improve throughput on high-latency links (SMB, WebDAV, etc.).
+        // Larger buffer allows more parallel READ segments per fetch.
+        private const val BUFFER_SIZE = 12 * 1024 * 1024 // 12 MiB
+        private const val TIMEOUT_MILLIS = 30_000L
     }
 }

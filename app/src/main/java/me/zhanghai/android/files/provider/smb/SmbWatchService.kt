@@ -15,6 +15,7 @@ import java8.nio.file.Path
 import java8.nio.file.StandardWatchEventKinds
 import java8.nio.file.WatchEvent
 import me.zhanghai.android.files.provider.FileSystemProviders
+import kotlin.system.measureTimeMillis
 import me.zhanghai.android.files.provider.common.AbstractWatchService
 import me.zhanghai.android.files.provider.smb.client.Client
 import me.zhanghai.android.files.provider.smb.client.ClientException
@@ -123,6 +124,15 @@ internal class SmbWatchService : AbstractWatchService<SmbWatchKey>() {
         override fun run() {
             try {
                 loop@ while (true) {
+                    // Debounce rapid loops if configured.
+                    if (SmbWatchCoordinator.isPaused(key.watchable())) {
+                        // While paused, just block on the future and discard events.
+                        val response = future.get()
+                        // Re-issue request to keep server side flowing but drop events.
+                        future = Client.requestDirectoryChangeNotification(directory, COMPLETION_FILTER_LIGHT)
+                        continue
+                    }
+                    val waited = measureTimeMillis { }
                     val response = future.get()
                     when (response.header.statusCode) {
                         NtStatus.STATUS_NOTIFY_ENUM_DIR.value ->
@@ -131,14 +141,17 @@ internal class SmbWatchService : AbstractWatchService<SmbWatchKey>() {
                             if (FileSystemProviders.overflowWatchEvents) {
                                 key.addEvent(StandardWatchEventKinds.OVERFLOW, null)
                             } else {
-                                for (fileNotifyInfo in response.fileNotifyInfoList) {
-                                    val kind = fileNotifyInfo.action.toEventKind()
-                                    if (kind !in kinds) {
-                                        continue
+                                if (!SmbWatchCoordinator.isPaused(key.watchable())) {
+                                    for (fileNotifyInfo in response.fileNotifyInfoList) {
+                                        val kind = fileNotifyInfo.action.toEventKind()
+                                        if (kind !in kinds) continue
+                                        val name = key.watchable().fileSystem
+                                            .getPath(fileNotifyInfo.fileName)
+                                        key.addEvent(kind, name)
                                     }
-                                    val name = key.watchable().fileSystem
-                                        .getPath(fileNotifyInfo.fileName)
-                                    key.addEvent(kind, name)
+                                } else {
+                                    // Paused: coalesce into single overflow to trigger UI refresh later.
+                                    key.addEvent(StandardWatchEventKinds.OVERFLOW, null)
                                 }
                             }
                         }
@@ -147,7 +160,16 @@ internal class SmbWatchService : AbstractWatchService<SmbWatchKey>() {
                                 response.header, "Change notify failed for ${key.watchable()}"
                             )
                     }
-                    future = Client.requestDirectoryChangeNotification(directory, COMPLETION_FILTER)
+                    // Use lighter filter when busy to reduce churn.
+                    val filter = if (SmbWatchCoordinator.isBusy(key.watchable())) {
+                        COMPLETION_FILTER_LIGHT
+                    } else {
+                        COMPLETION_FILTER
+                    }
+                    future = Client.requestDirectoryChangeNotification(directory, filter)
+                    if (SmbWatchCoordinator.debounceMillis > 0 && SmbWatchCoordinator.isBusy(key.watchable())) {
+                        try { sleep(SmbWatchCoordinator.debounceMillis) } catch (_: InterruptedException) {}
+                    }
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -178,14 +200,22 @@ internal class SmbWatchService : AbstractWatchService<SmbWatchKey>() {
             }
 
         companion object {
+            // Full filter (original) for normal operation.
             private val COMPLETION_FILTER = setOf(
                 SMB2CompletionFilter.FILE_NOTIFY_CHANGE_FILE_NAME,
                 SMB2CompletionFilter.FILE_NOTIFY_CHANGE_DIR_NAME,
                 SMB2CompletionFilter.FILE_NOTIFY_CHANGE_ATTRIBUTES,
                 SMB2CompletionFilter.FILE_NOTIFY_CHANGE_SIZE,
                 SMB2CompletionFilter.FILE_NOTIFY_CHANGE_LAST_WRITE,
-                // We don't care about last access time and it might change too frequently.
-                //SMB2CompletionFilter.FILE_NOTIFY_CHANGE_LAST_ACCESS,
+                SMB2CompletionFilter.FILE_NOTIFY_CHANGE_CREATION,
+                SMB2CompletionFilter.FILE_NOTIFY_CHANGE_EA,
+                SMB2CompletionFilter.FILE_NOTIFY_CHANGE_SECURITY
+            )
+            // Light filter during busy (large transfer): exclude SIZE & LAST_WRITE to avoid flood.
+            private val COMPLETION_FILTER_LIGHT = setOf(
+                SMB2CompletionFilter.FILE_NOTIFY_CHANGE_FILE_NAME,
+                SMB2CompletionFilter.FILE_NOTIFY_CHANGE_DIR_NAME,
+                SMB2CompletionFilter.FILE_NOTIFY_CHANGE_ATTRIBUTES,
                 SMB2CompletionFilter.FILE_NOTIFY_CHANGE_CREATION,
                 SMB2CompletionFilter.FILE_NOTIFY_CHANGE_EA,
                 SMB2CompletionFilter.FILE_NOTIFY_CHANGE_SECURITY

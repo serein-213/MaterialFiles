@@ -17,7 +17,8 @@ fun InputStream.copyTo(
     intervalMillis: Long,
     listener: ((Long) -> Unit)?
 ) {
-    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    // Use a larger buffer to reduce syscall/roundtrips and better utilize high BDP links.
+    val buffer = ByteArray(COPY_BUFFER_SIZE)
     var lastProgressMillis = System.currentTimeMillis()
     var copiedSize = 0L
     while (true) {
@@ -57,3 +58,5 @@ private fun throwIfInterrupted() {
         throw InterruptedIOException()
     }
 }
+
+private const val COPY_BUFFER_SIZE = 2 * 1024 * 1024 // 2 MiB per read/write

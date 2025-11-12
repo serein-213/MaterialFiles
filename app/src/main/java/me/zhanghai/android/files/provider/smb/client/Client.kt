@@ -22,6 +22,7 @@ import com.hierynomus.mssmb2.messages.SMB2ChangeNotifyResponse
 import com.hierynomus.protocol.commons.EnumWithValue
 import com.hierynomus.smbj.ProgressListener
 import com.hierynomus.smbj.SMBClient
+import com.hierynomus.smbj.SmbConfig
 import com.hierynomus.smbj.auth.AuthenticationContext
 import com.hierynomus.smbj.common.SMBRuntimeException
 import com.hierynomus.smbj.session.Session
@@ -53,7 +54,24 @@ object Client {
     @Volatile
     lateinit var authenticator: Authenticator
 
-    private val client = SMBClient()
+    private val client = run {
+        // Build a tuned SmbConfig when API is available; fall back to defaults otherwise.
+        val config = try {
+            val builder = SmbConfig.builder()
+                // Lower CPU overhead if server permits.
+                .withSigningRequired(false)
+            // Try enable large buffer hints if available in this SMBJ version
+            // Transport layer buffer tuning not supported in current SMBJ version; ignore.
+            // Timeout：尽量保留通用 API，避免因版本差异导致崩溃。
+            try { builder.withSoTimeout(30_000) } catch (_: Throwable) {}
+            // DFS often不需要，禁用可减少额外查询。
+            try { builder.withDfsEnabled(false) } catch (_: Throwable) {}
+            builder.build()
+        } catch (t: Throwable) {
+            null
+        }
+        if (config != null) SMBClient(config) else SMBClient()
+    }
 
     private val sessions = mutableMapOf<Authority, Session>()
 
@@ -81,7 +99,7 @@ object Client {
         } catch (e: SMBRuntimeException) {
             throw ClientException(e)
         }
-        return FileByteChannel(file, isAppend)
+    return FileByteChannel(file, isAppend, path)
     }
 
     @Throws(ClientException::class)
@@ -322,6 +340,8 @@ object Client {
         intervalMillis: Long,
         listener: ((Long) -> Unit)?
     ) {
+        // Acquire performance locks (Wi-Fi high perf + partial wake) during large SMB copy.
+        me.zhanghai.android.files.provider.common.NetworkTransferPower.begin()
         val sourceSharePath = source.sharePath
             ?: throw ClientException("$source does not have a share path")
         val targetSharePath = target.sharePath
@@ -347,6 +367,14 @@ object Client {
         }
         try {
             sourceFile.use {
+                // Detect whether target exists beforehand; used to decide cleanup semantics.
+                var targetExistedBefore = false
+                try {
+                    getPathInformation(target, true)
+                    targetExistedBefore = true
+                } catch (_: ClientException) {
+                    // Not existing is fine.
+                }
                 val attributesToCopy = if (copyAttributes) {
                     val sourceAttributes = try {
                         sourceFile.getFileInformation(FileBasicInformation::class.java)
@@ -357,14 +385,26 @@ object Client {
                 } else {
                     enumSetOf(FileAttributes.FILE_ATTRIBUTE_NORMAL)
                 }
+                // When overwriting existing files, avoid READONLY attribute during open to prevent write failures.
+                val attributesForOpen = attributesToCopy.toMutableSet().apply {
+                    remove(FileAttributes.FILE_ATTRIBUTE_READONLY)
+                }
                 val targetFile = try {
                     targetShare.openFile(
-                        targetSharePath.path, enumSetOf(
-                        AccessMask.FILE_WRITE_DATA, AccessMask.FILE_WRITE_ATTRIBUTES,
-                        AccessMask.FILE_WRITE_EA, AccessMask.DELETE
-                    ), attributesToCopy, SMB2ShareAccess.ALL,
-                        SMB2CreateDisposition.FILE_CREATE,
-                        enumSetOf(SMB2CreateOptions.FILE_OPEN_REPARSE_POINT)
+                        targetSharePath.path,
+                        enumSetOf(
+                            AccessMask.FILE_WRITE_DATA,
+                            AccessMask.FILE_WRITE_ATTRIBUTES,
+                            AccessMask.FILE_WRITE_EA,
+                            AccessMask.DELETE
+                        ),
+                        attributesForOpen,
+                        SMB2ShareAccess.ALL,
+                        // Overwrite if exists, create if not.
+                        SMB2CreateDisposition.FILE_OVERWRITE_IF,
+                        enumSetOf(
+                            SMB2CreateOptions.FILE_SEQUENTIAL_ONLY
+                        )
                     )
                 } catch (e: SMBRuntimeException) {
                     throw ClientException(e)
@@ -372,6 +412,15 @@ object Client {
                 targetFile.use {
                     var successful = false
                     try {
+                        // Attempt pre-allocation to reduce fragmentation.
+                        val totalLength = try {
+                            sourceFile.getFileInformation(FileStandardInformation::class.java)
+                        } catch (e: SMBRuntimeException) {
+                            throw ClientException(e)
+                        }.endOfFile
+                        try { targetFile.setLength(totalLength) } catch (e: SMBRuntimeException) {
+                            e.printStackTrace() // Non-fatal.
+                        }
                         if (sourceSession == targetSession) {
                             val length = try {
                                 sourceFile.getFileInformation(FileStandardInformation::class.java)
@@ -391,15 +440,16 @@ object Client {
                                 throw ClientException(e)
                             }
                         } else {
-                            val sourceInputStream = FileByteChannel(sourceFile, false)
+                            val sourceInputStream = FileByteChannel(sourceFile, false, source)
                                 .newInputStream()
-                            val targetOutputStream = FileByteChannel(targetFile, false)
+                            val targetOutputStream = FileByteChannel(targetFile, false, target)
                                 .newOutputStream()
                             sourceInputStream.copyTo(targetOutputStream, intervalMillis, listener)
                         }
                         successful = true
                     } finally {
-                        if (!successful) {
+                        // Only delete the target on failure if we created a new file.
+                        if (!successful && !targetExistedBefore) {
                             try {
                                 targetFile.deleteOnClose()
                             } catch (e: SMBRuntimeException) {
@@ -411,6 +461,9 @@ object Client {
             }
         } catch (e: SMBRuntimeException) {
             throw ClientException(e)
+        }
+        finally {
+            me.zhanghai.android.files.provider.common.NetworkTransferPower.end()
         }
     }
 
